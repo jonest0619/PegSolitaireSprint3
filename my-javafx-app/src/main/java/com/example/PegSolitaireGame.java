@@ -103,6 +103,10 @@ final class PegSolitaireGame {
         private BoardType boardType;
         private boolean started;
         private boolean inProgress;
+        private final List<Move> moveHistory = new ArrayList<>();
+        private int[][] recordingStartingGrid;
+        private boolean recordingEnabled;
+
 
         void startNewGame(BoardType boardType) {
             this.boardType = boardType;
@@ -111,6 +115,8 @@ final class PegSolitaireGame {
             secondsElapsed = 0;
             started = false;
             inProgress = true;
+            moveHistory.clear();
+            recordingStartingGrid = null;
         }
 
         boolean start() {
@@ -123,6 +129,18 @@ final class PegSolitaireGame {
 
         void setGameMode(GameMode gameMode) {
             this.gameMode = gameMode;
+        }
+
+        void setRecordingEnabled(boolean enabled) {
+            recordingEnabled = enabled;
+            if (!enabled) {
+                moveHistory.clear();
+                recordingStartingGrid = null;
+            }
+        }
+
+        List<Move> getMoveHistory() {
+            return List.copyOf(moveHistory);
         }
 
         boolean isAutomatedMoveAllowed() {
@@ -174,6 +192,10 @@ final class PegSolitaireGame {
                 return false;
             }
             score += 10;
+
+            if (recordingEnabled) {
+                moveHistory.add(new Move(fromRow, fromCol, toRow, toCol));
+            }
             return true;
         }
 

@@ -13,8 +13,16 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+
+import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import javafx.stage.FileChooser;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.ArrayList;
 
 public class PegSolitaire extends Application {
     static final int AUTOMATED_MOVE_DELAY_MILLIS = 600;
@@ -33,6 +41,9 @@ public class PegSolitaire extends Application {
     private Timeline gameTimer;
     private Button startButton;
     private Button randomizeButton;
+    private CheckBox recordGameCheckBox;
+    private Button saveRecordingButton;
+    private Timeline replayTimeline;
 
     @Override
     public void start(Stage primaryStage) {
@@ -61,6 +72,17 @@ public class PegSolitaire extends Application {
         Button restartButton = new Button("Restart");
         restartButton.setOnAction(e -> handleRestartRequest());
 
+        recordGameCheckBox = new CheckBox("Record Game");
+        recordGameCheckBox.setOnAction( e ->
+            gameState.setRecordingEnabled(recordGameCheckBox.isSelected())
+        );
+
+        saveRecordingButton = new Button("Save Recording");
+        saveRecordingButton.setOnAction(e -> saveRecording(primaryStage));
+
+        Button openRecordingButton = new Button("Open Recording");
+        openRecordingButton.setOnAction(e -> openRecording(primaryStage));
+
         scoreLabel = new Label("Score: 0");
         timerLabel = new Label("Time: 00:00");
 
@@ -68,15 +90,17 @@ public class PegSolitaire extends Application {
         scoreLabel.setStyle(metricStyle);
         timerLabel.setStyle(metricStyle);
 
-        HBox topBar = new HBox(12, 
+        FlowPane topBar = new FlowPane(12, 10,
             new Label("Board Size and Type:"), 
             boardSelector, 
             new Label("Mode:"),
             gameModeSelector,
-
             startButton,
             randomizeButton,
             restartButton,
+            recordGameCheckBox,
+            saveRecordingButton,
+            openRecordingButton,
             scoreLabel,
             timerLabel
         );
@@ -100,6 +124,193 @@ public class PegSolitaire extends Application {
         primaryStage.setScene(scene);
         primaryStage.show();
 
+    }
+
+    private void saveRecording(Stage owner) {
+    List<PegSolitaireGame.Move> moves = gameState.getMoveHistory();
+
+    if (moves.isEmpty()) {
+        return;
+    }
+
+    FileChooser chooser = new FileChooser();
+    chooser.setTitle("Save Game Recording");
+    chooser.getExtensionFilters().add(
+        new FileChooser.ExtensionFilter("Text Files", "*.txt")
+    );
+    chooser.setInitialFileName("peg-solitaire-game.txt");
+
+    java.io.File file = chooser.showSaveDialog(owner);
+    if (file == null) {
+        return;
+    }
+
+    StringBuilder recording = new StringBuilder();
+    recording.append("Peg Solitaire Recording\n");
+    recording.append("Board: ").append(gameState.getBoardType()).append('\n');
+    recording.append("Moves:\n");
+
+    for (int i = 0; i < moves.size(); i++) {
+        PegSolitaireGame.Move move = moves.get(i);
+        recording.append(i + 1)
+            .append(". From (")
+            .append(move.fromRow() + 1)
+            .append(", ")
+            .append(move.fromCol() + 1)
+            .append(") to (")
+            .append(move.toRow() + 1)
+            .append(", ")
+            .append(move.toCol() + 1)
+            .append(")\n");
+    }
+
+    try {
+        Files.writeString(file.toPath(), recording.toString(), StandardCharsets.UTF_8);
+    } catch (java.io.IOException exception) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle("Could Not Save Recording");
+        alert.setContentText(exception.getMessage());
+        alert.show();
+    }
+}
+
+    private List<PegSolitaireGame.Move> parseMoves(List<String> lines) {
+        List<PegSolitaireGame.Move> moves = new ArrayList<>();
+        Pattern movePattern = Pattern.compile(
+            "\\d+\\. From \\((\\d+), (\\d+)\\) to \\((\\d+), (\\d+)\\)"
+        );
+
+        for (String line : lines) {
+            Matcher matcher = movePattern.matcher(line);
+            if (matcher.matches()) {
+                moves.add(new PegSolitaireGame.Move(
+                    Integer.parseInt(matcher.group(1)) - 1,
+                    Integer.parseInt(matcher.group(2)) - 1,
+                    Integer.parseInt(matcher.group(3)) - 1,
+                    Integer.parseInt(matcher.group(4)) - 1
+                ));
+            }
+        }
+
+        return moves;
+    }
+
+    private Optional<PegSolitaireGame.BoardType> parseBoardType(List<String> lines) {
+    for (String line : lines) {
+        if (line.startsWith("Board: ")) {
+            String name = line.substring("Board: ".length()).trim();
+
+            for (PegSolitaireGame.BoardType type : PegSolitaireGame.BoardType.values()) {
+                if (type.getDisplayName().equals(name)) {
+                    return Optional.of(type);
+                }
+            }
+        }
+    }
+
+    return Optional.empty();
+}
+
+    private void openRecording(Stage owner) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Open Game Recording");
+        chooser.getExtensionFilters().add(
+            new FileChooser.ExtensionFilter("Text Files", "*.txt")
+        );
+
+        java.io.File file = chooser.showOpenDialog(owner);
+        if (file == null) {
+            return;
+        }
+
+        try {
+            List<String> lines =
+                Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
+            List<PegSolitaireGame.Move> moves = parseMoves(lines);
+
+            if (moves.isEmpty()) {
+                showRecordingError("No moves were found in that file.");
+                return;
+            }
+
+        Optional<PegSolitaireGame.BoardType> boardType = parseBoardType(lines);
+        if (boardType.isEmpty()) {
+            showRecordingError("The file does not contain a recognized board type.");
+            return;
+        }
+
+        replayRecording(boardType.get(), moves);
+
+        } catch (java.io.IOException exception) {
+            showRecordingError("Could not read the file: " + exception.getMessage());
+        }
+    }
+
+    private void replayRecording(
+        PegSolitaireGame.BoardType boardType,
+        List<PegSolitaireGame.Move> moves
+    ) {
+        autoMovePause.stop();
+        if (gameTimer != null) {
+            gameTimer.stop();
+        }
+        if (replayTimeline != null) {
+            replayTimeline.stop();
+        }
+
+        // Change the selected board without triggering its normal restart prompt.
+        boardSelector.setOnAction(null);
+        boardSelector.setValue(boardType);
+        boardSelector.setOnAction(e -> handleBoardSelectionChange());
+
+        gameModeSelector.setValue(PegSolitaireGame.GameMode.MANUAL);
+        gameState.startNewGame(boardType);
+        gameState.setRecordingEnabled(false);
+        recordGameCheckBox.setSelected(false);
+        gameState.start();
+
+        selectedRow = -1;
+        selectedCol = -1;
+        scoreLabel.setText("Score: " + gameState.getScore());
+        renderBoard();
+
+        boardContainer.setDisable(true);
+        startButton.setDisable(true);
+        randomizeButton.setDisable(true);
+
+        int[] nextMove = {0};
+        replayTimeline = new Timeline(new KeyFrame(Duration.millis(600), event -> {
+            PegSolitaireGame.Move move = moves.get(nextMove[0]);
+
+            if (!gameState.applyMove(
+                move.fromRow(), move.fromCol(), move.toRow(), move.toCol()
+            )) {
+                replayTimeline.stop();
+                showRecordingError("Move " + (nextMove[0] + 1) +
+                    " is not legal for this board.");
+                return;
+            }
+
+            nextMove[0]++;
+            scoreLabel.setText("Score: " + gameState.getScore());
+            renderBoard();
+
+            if (nextMove[0] == moves.size()) {
+                replayTimeline.stop();
+                gameState.finish();
+                boardContainer.setDisable(false);
+            }
+        }));
+
+        replayTimeline.setCycleCount(Timeline.INDEFINITE);
+        replayTimeline.playFromStart();
+    }
+
+    private void showRecordingError(String message) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle("Could Not Open Recording");
+        alert.setContentText(message);
+        alert.show();
     }
 
     private void handleGameModeChange() {
@@ -322,7 +533,7 @@ public class PegSolitaire extends Application {
     }
 
     private void handleCellClick(int row, int col) {
-        if (!gameState.isStarted()) {
+        if (!gameState.isStarted() || !gameState.isInProgress()) {
             return;
         }
 
@@ -402,11 +613,18 @@ public class PegSolitaire extends Application {
                 gameOver.actions().get(1),
                 ButtonBar.ButtonData.CANCEL_CLOSE
             );
-            alert.getButtonTypes().setAll(restartBtn, exitBtn);
+            ButtonType saveBtn = new ButtonType(
+                "Save Recording",
+                ButtonBar.ButtonData.OTHER
+            );
+            alert.getButtonTypes().setAll(restartBtn, saveBtn, exitBtn);
             alert.setTitle(gameOver.title());
             alert.setContentText(gameOver.message());
 
             alert.showAndWait().ifPresent(response -> {
+                if (response == saveBtn) {
+                    saveRecordingButton.fire();
+                }
                 if (response == restartBtn) {
                     initiateNewGame();
                 } else if (response == exitBtn) {
