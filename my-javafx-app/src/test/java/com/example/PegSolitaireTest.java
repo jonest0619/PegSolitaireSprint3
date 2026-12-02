@@ -392,6 +392,58 @@ class PegSolitaireTest {
     }
 
     @Test
+    void recordedGameReplaysFromRandomizedStartAndPreservesMidgameRandomization() {
+        PegSolitaireGame.BoardType boardType = PegSolitaireGame.BoardType.ENGLISH_33;
+        PegSolitaireGame.GameState original = new PegSolitaireGame.GameState();
+        original.startNewGame(boardType);
+        original.setRecordingEnabled(true);
+        assertTrue(original.start());
+
+        assertTrue(original.randomizeBoard(new Random(8)));
+        int[][] startingGrid = original.getGridSnapshot();
+        PegSolitaireGame.Move firstMove =
+            PegSolitaireGame.findFirstLegalMove(startingGrid).orElseThrow();
+        assertTrue(original.applyMove(
+            firstMove.fromRow(), firstMove.fromCol(), firstMove.toRow(), firstMove.toCol()
+        ));
+
+        assertTrue(original.randomizeBoard(new Random(9)));
+        int[][] midgameGrid = original.getGridSnapshot();
+        PegSolitaireGame.Move secondMove =
+            PegSolitaireGame.findFirstLegalMove(midgameGrid).orElseThrow();
+        assertTrue(original.applyMove(
+            secondMove.fromRow(), secondMove.fromCol(),
+            secondMove.toRow(), secondMove.toCol()
+        ));
+        int[][] expectedFinalGrid = original.getGridSnapshot();
+
+        assertGridEquals(startingGrid, original.getRecordingStartingGrid());
+        List<PegSolitaireGame.RecordingStep> steps = original.getRecordingSteps();
+        assertEquals(3, steps.size());
+        assertEquals(firstMove, steps.get(0).move());
+        assertGridEquals(midgameGrid, steps.get(1).randomizedGrid());
+        assertEquals(secondMove, steps.get(2).move());
+
+        PegSolitaireGame.GameState replay = new PegSolitaireGame.GameState();
+        assertTrue(replay.startNewGame(boardType, original.getRecordingStartingGrid()));
+        replay.setRecordingEnabled(false);
+        assertTrue(replay.start());
+        for (PegSolitaireGame.RecordingStep step : steps) {
+            if (step.move() == null) {
+                assertTrue(replay.loadGridSnapshot(step.randomizedGrid()));
+            } else {
+                PegSolitaireGame.Move move = step.move();
+                assertTrue(replay.applyMove(
+                    move.fromRow(), move.fromCol(), move.toRow(), move.toCol()
+                ));
+            }
+        }
+
+        assertGridEquals(expectedFinalGrid, replay.getGridSnapshot());
+        assertEquals(original.getScore(), replay.getScore());
+    }
+
+    @Test
     void startNewGameResetScoreAndTime() {
         PegSolitaireGame.GameState gameState = new PegSolitaireGame.GameState();
         gameState.startNewGame(PegSolitaireGame.BoardType.ENGLISH_33);

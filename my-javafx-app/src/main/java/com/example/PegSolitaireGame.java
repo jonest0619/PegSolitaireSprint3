@@ -25,6 +25,8 @@ final class PegSolitaireGame {
 
     record Move(int fromRow, int fromCol, int toRow, int toCol) {}
 
+    record RecordingStep(Move move, int[][] randomizedGrid) {}
+
     record AutomatedTurn(boolean moved, Optional<GameOverResult> gameOver) {}
 
     enum GameOutcome {
@@ -104,6 +106,7 @@ final class PegSolitaireGame {
         private boolean started;
         private boolean inProgress;
         private final List<Move> moveHistory = new ArrayList<>();
+        private final List<RecordingStep> recordingSteps = new ArrayList<>();
         private int[][] recordingStartingGrid;
         private boolean recordingEnabled;
 
@@ -116,7 +119,18 @@ final class PegSolitaireGame {
             started = false;
             inProgress = true;
             moveHistory.clear();
+            recordingSteps.clear();
             recordingStartingGrid = null;
+        }
+
+        boolean startNewGame(BoardType boardType, int[][] startingGrid) {
+            if (!isValidGridForBoard(boardType, startingGrid)) {
+                return false;
+            }
+
+            startNewGame(boardType);
+            grid = copyGrid(startingGrid);
+            return true;
         }
 
         boolean start() {
@@ -135,12 +149,36 @@ final class PegSolitaireGame {
             recordingEnabled = enabled;
             if (!enabled) {
                 moveHistory.clear();
+                recordingSteps.clear();
                 recordingStartingGrid = null;
             }
         }
 
         List<Move> getMoveHistory() {
             return List.copyOf(moveHistory);
+        }
+
+        List<RecordingStep> getRecordingSteps() {
+            List<RecordingStep> copy = new ArrayList<>(recordingSteps.size());
+            for (RecordingStep step : recordingSteps) {
+                copy.add(new RecordingStep(
+                    step.move(),
+                    copyGrid(step.randomizedGrid())
+                ));
+            }
+            return List.copyOf(copy);
+        }
+
+        int[][] getRecordingStartingGrid() {
+            return copyGrid(recordingStartingGrid);
+        }
+
+        boolean loadGridSnapshot(int[][] snapshot) {
+            if (!isValidGridForBoard(boardType, snapshot)) {
+                return false;
+            }
+            grid = copyGrid(snapshot);
+            return true;
         }
 
         boolean isAutomatedMoveAllowed() {
@@ -188,19 +226,75 @@ final class PegSolitaireGame {
         }
 
         boolean applyMove(int fromRow, int fromCol, int toRow, int toCol) {
+            int[][] startingGrid = recordingEnabled && recordingStartingGrid == null
+                ? getGridSnapshot()
+                : null;
             if (!PegSolitaireGame.applyMove(grid, fromRow, fromCol, toRow, toCol)) {
                 return false;
             }
             score += 10;
 
             if (recordingEnabled) {
-                moveHistory.add(new Move(fromRow, fromCol, toRow, toCol));
+                if (recordingStartingGrid == null) {
+                    recordingStartingGrid = startingGrid;
+                }
+                Move move = new Move(fromRow, fromCol, toRow, toCol);
+                moveHistory.add(move);
+                recordingSteps.add(new RecordingStep(move, null));
             }
             return true;
         }
 
         boolean randomizeBoard(Random random) {
-            return PegSolitaireGame.randomizeBoard(grid, random);
+            if (!PegSolitaireGame.randomizeBoard(grid, random)) {
+                return false;
+            }
+
+            if (recordingEnabled) {
+                int[][] randomizedGrid = getGridSnapshot();
+                if (recordingSteps.isEmpty()) {
+                    recordingStartingGrid = randomizedGrid;
+                } else {
+                    recordingSteps.add(new RecordingStep(null, randomizedGrid));
+                }
+            }
+            return true;
+        }
+
+        private boolean isValidGridForBoard(BoardType boardType, int[][] candidate) {
+            if (boardType == null || candidate == null) {
+                return false;
+            }
+
+            int[][] boardShape = boardType.createInitialGrid();
+            if (candidate.length != boardShape.length) {
+                return false;
+            }
+
+            for (int row = 0; row < boardShape.length; row++) {
+                if (candidate[row] == null || candidate[row].length != boardShape[row].length) {
+                    return false;
+                }
+                for (int col = 0; col < boardShape[row].length; col++) {
+                    int cell = candidate[row][col];
+                    if (cell < 0 || cell > 2 ||
+                        (boardShape[row][col] == 0) != (cell == 0)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private int[][] copyGrid(int[][] source) {
+            if (source == null) {
+                return null;
+            }
+            int[][] copy = new int[source.length][];
+            for (int row = 0; row < source.length; row++) {
+                copy[row] = source[row].clone();
+            }
+            return copy;
         }
 
         Optional<GameOverResult> getGameOverResult() {

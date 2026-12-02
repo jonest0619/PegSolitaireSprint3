@@ -41,8 +41,10 @@ public class PegSolitaire extends Application {
     private Timeline gameTimer;
     private Button startButton;
     private Button randomizeButton;
+    private Button restartButton;
     private CheckBox recordGameCheckBox;
     private Button saveRecordingButton;
+    private Button openRecordingButton;
     private Timeline replayTimeline;
 
     @Override
@@ -69,7 +71,7 @@ public class PegSolitaire extends Application {
         randomizeButton.setDisable(true);
         randomizeButton.setOnAction(e -> handleRandomizeRequest());
 
-        Button restartButton = new Button("Restart");
+        restartButton = new Button("Restart");
         restartButton.setOnAction(e -> handleRestartRequest());
 
         recordGameCheckBox = new CheckBox("Record Game");
@@ -80,7 +82,7 @@ public class PegSolitaire extends Application {
         saveRecordingButton = new Button("Save Recording");
         saveRecordingButton.setOnAction(e -> saveRecording(primaryStage));
 
-        Button openRecordingButton = new Button("Open Recording");
+        openRecordingButton = new Button("Open Recording");
         openRecordingButton.setOnAction(e -> openRecording(primaryStage));
 
         scoreLabel = new Label("Score: 0");
@@ -128,8 +130,10 @@ public class PegSolitaire extends Application {
 
     private void saveRecording(Stage owner) {
     List<PegSolitaireGame.Move> moves = gameState.getMoveHistory();
+    int[][] startingGrid = gameState.getRecordingStartingGrid();
+    List<PegSolitaireGame.RecordingStep> steps = gameState.getRecordingSteps();
 
-    if (moves.isEmpty()) {
+    if (moves.isEmpty() || startingGrid == null) {
         return;
     }
 
@@ -148,20 +152,29 @@ public class PegSolitaire extends Application {
     StringBuilder recording = new StringBuilder();
     recording.append("Peg Solitaire Recording\n");
     recording.append("Board: ").append(gameState.getBoardType()).append('\n');
+    recording.append("StartGrid:\n");
+    appendGrid(recording, startingGrid);
     recording.append("Moves:\n");
 
-    for (int i = 0; i < moves.size(); i++) {
-        PegSolitaireGame.Move move = moves.get(i);
-        recording.append(i + 1)
-            .append(". From (")
-            .append(move.fromRow() + 1)
-            .append(", ")
-            .append(move.fromCol() + 1)
-            .append(") to (")
-            .append(move.toRow() + 1)
-            .append(", ")
-            .append(move.toCol() + 1)
-            .append(")\n");
+    int moveNumber = 1;
+    for (PegSolitaireGame.RecordingStep step : steps) {
+        if (step.move() != null) {
+            PegSolitaireGame.Move move = step.move();
+            recording.append(moveNumber++)
+                .append(". From (")
+                .append(move.fromRow() + 1)
+                .append(", ")
+                .append(move.fromCol() + 1)
+                .append(") to (")
+                .append(move.toRow() + 1)
+                .append(", ")
+                .append(move.toCol() + 1)
+                .append(")\n");
+        } else {
+            recording.append("Randomize Board:\n");
+            appendGrid(recording, step.randomizedGrid());
+            recording.append("End Randomize\n");
+        }
     }
 
     try {
@@ -174,25 +187,125 @@ public class PegSolitaire extends Application {
     }
 }
 
-    private List<PegSolitaireGame.Move> parseMoves(List<String> lines) {
-        List<PegSolitaireGame.Move> moves = new ArrayList<>();
+    private void appendGrid(StringBuilder target, int[][] grid) {
+        for (int[] row : grid) {
+            for (int col = 0; col < row.length; col++) {
+                if (col > 0) {
+                    target.append(',');
+                }
+                target.append(row[col]);
+            }
+            target.append('\n');
+        }
+    }
+
+    private int[][] parseStartingGrid(
+        List<String> lines,
+        PegSolitaireGame.BoardType boardType
+    ) {
+        int start = lines.indexOf("StartGrid:");
+        if (start == -1) {
+            return boardType.createInitialGrid();
+        }
+
+        int end = -1;
+        for (int i = start + 1; i < lines.size(); i++) {
+            if (lines.get(i).equals("Moves:")) {
+                end = i;
+                break;
+            }
+        }
+        if (end == -1) {
+            throw new IllegalArgumentException("The starting grid section is incomplete.");
+        }
+        return parseGridRows(lines.subList(start + 1, end), boardType);
+    }
+
+    private List<PegSolitaireGame.RecordingStep> parseRecordingSteps(
+        List<String> lines,
+        PegSolitaireGame.BoardType boardType
+    ) {
+        List<PegSolitaireGame.RecordingStep> steps = new ArrayList<>();
         Pattern movePattern = Pattern.compile(
             "\\d+\\. From \\((\\d+), (\\d+)\\) to \\((\\d+), (\\d+)\\)"
         );
 
-        for (String line : lines) {
+        int movesStart = lines.indexOf("Moves:");
+        if (movesStart == -1) {
+            throw new IllegalArgumentException("The file is missing its Moves section.");
+        }
+
+        for (int lineIndex = movesStart + 1; lineIndex < lines.size(); lineIndex++) {
+            String line = lines.get(lineIndex).trim();
+            if (line.equals("Randomize Board:")) {
+                int end = lineIndex + 1;
+                while (end < lines.size() && !lines.get(end).trim().equals("End Randomize")) {
+                    end++;
+                }
+                if (end == lines.size()) {
+                    throw new IllegalArgumentException(
+                        "A randomized board section is missing End Randomize."
+                    );
+                }
+                int[][] randomizedGrid =
+                    parseGridRows(lines.subList(lineIndex + 1, end), boardType);
+                steps.add(new PegSolitaireGame.RecordingStep(null, randomizedGrid));
+                lineIndex = end;
+                continue;
+            }
+
             Matcher matcher = movePattern.matcher(line);
             if (matcher.matches()) {
-                moves.add(new PegSolitaireGame.Move(
+                PegSolitaireGame.Move move = new PegSolitaireGame.Move(
                     Integer.parseInt(matcher.group(1)) - 1,
                     Integer.parseInt(matcher.group(2)) - 1,
                     Integer.parseInt(matcher.group(3)) - 1,
                     Integer.parseInt(matcher.group(4)) - 1
-                ));
+                );
+                steps.add(new PegSolitaireGame.RecordingStep(move, null));
             }
         }
 
-        return moves;
+        return steps;
+    }
+
+    private int[][] parseGridRows(
+        List<String> rows,
+        PegSolitaireGame.BoardType boardType
+    ) {
+        int[][] shape = boardType.createInitialGrid();
+        if (rows.size() != shape.length) {
+            throw new IllegalArgumentException("The recorded grid has the wrong number of rows.");
+        }
+
+        int[][] grid = new int[shape.length][];
+        for (int row = 0; row < shape.length; row++) {
+            String[] cells = rows.get(row).trim().split(",", -1);
+            if (cells.length != shape[row].length) {
+                throw new IllegalArgumentException(
+                    "The recorded grid has the wrong number of columns."
+                );
+            }
+
+            grid[row] = new int[cells.length];
+            for (int col = 0; col < cells.length; col++) {
+                try {
+                    grid[row][col] = Integer.parseInt(cells[col].trim());
+                } catch (NumberFormatException exception) {
+                    throw new IllegalArgumentException(
+                        "The recorded grid contains a non-numeric cell value.",
+                        exception
+                    );
+                }
+                if (grid[row][col] < 0 || grid[row][col] > 2 ||
+                    (shape[row][col] == 0) != (grid[row][col] == 0)) {
+                    throw new IllegalArgumentException(
+                        "The recorded grid does not match the selected board shape."
+                    );
+                }
+            }
+        }
+        return grid;
     }
 
     private Optional<PegSolitaireGame.BoardType> parseBoardType(List<String> lines) {
@@ -226,29 +339,33 @@ public class PegSolitaire extends Application {
         try {
             List<String> lines =
                 Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
-            List<PegSolitaireGame.Move> moves = parseMoves(lines);
+            Optional<PegSolitaireGame.BoardType> boardType = parseBoardType(lines);
+            if (boardType.isEmpty()) {
+                showRecordingError("The file does not contain a recognized board type.");
+                return;
+            }
 
-            if (moves.isEmpty()) {
+            int[][] startingGrid = parseStartingGrid(lines, boardType.get());
+            List<PegSolitaireGame.RecordingStep> steps =
+                parseRecordingSteps(lines, boardType.get());
+            boolean hasMove = steps.stream().anyMatch(step -> step.move() != null);
+            if (!hasMove) {
                 showRecordingError("No moves were found in that file.");
                 return;
             }
 
-        Optional<PegSolitaireGame.BoardType> boardType = parseBoardType(lines);
-        if (boardType.isEmpty()) {
-            showRecordingError("The file does not contain a recognized board type.");
-            return;
-        }
-
-        replayRecording(boardType.get(), moves);
-
+            replayRecording(boardType.get(), startingGrid, steps);
         } catch (java.io.IOException exception) {
             showRecordingError("Could not read the file: " + exception.getMessage());
+        } catch (IllegalArgumentException exception) {
+            showRecordingError("Invalid recording file: " + exception.getMessage());
         }
     }
 
     private void replayRecording(
         PegSolitaireGame.BoardType boardType,
-        List<PegSolitaireGame.Move> moves
+        int[][] startingGrid,
+        List<PegSolitaireGame.RecordingStep> steps
     ) {
         autoMovePause.stop();
         if (gameTimer != null) {
@@ -264,7 +381,10 @@ public class PegSolitaire extends Application {
         boardSelector.setOnAction(e -> handleBoardSelectionChange());
 
         gameModeSelector.setValue(PegSolitaireGame.GameMode.MANUAL);
-        gameState.startNewGame(boardType);
+        if (!gameState.startNewGame(boardType, startingGrid)) {
+            showRecordingError("The recorded starting grid does not match the board.");
+            return;
+        }
         gameState.setRecordingEnabled(false);
         recordGameCheckBox.setSelected(false);
         gameState.start();
@@ -272,38 +392,65 @@ public class PegSolitaire extends Application {
         selectedRow = -1;
         selectedCol = -1;
         scoreLabel.setText("Score: " + gameState.getScore());
+        timerLabel.setText("Time: 00:00");
         renderBoard();
 
-        boardContainer.setDisable(true);
-        startButton.setDisable(true);
-        randomizeButton.setDisable(true);
+        setReplayControlsDisabled(true);
 
-        int[] nextMove = {0};
+        int[] nextStep = {0};
         replayTimeline = new Timeline(new KeyFrame(Duration.millis(600), event -> {
-            PegSolitaireGame.Move move = moves.get(nextMove[0]);
-
-            if (!gameState.applyMove(
-                move.fromRow(), move.fromCol(), move.toRow(), move.toCol()
-            )) {
-                replayTimeline.stop();
-                showRecordingError("Move " + (nextMove[0] + 1) +
-                    " is not legal for this board.");
-                return;
+            PegSolitaireGame.RecordingStep step = steps.get(nextStep[0]);
+            if (step.move() == null) {
+                if (!gameState.loadGridSnapshot(step.randomizedGrid())) {
+                    finishReplay();
+                    showRecordingError("A randomized board does not match the selected board.");
+                    return;
+                }
+            } else {
+                PegSolitaireGame.Move move = step.move();
+                if (!gameState.applyMove(
+                    move.fromRow(), move.fromCol(), move.toRow(), move.toCol()
+                )) {
+                    finishReplay();
+                    showRecordingError("Move " + (nextStep[0] + 1) +
+                        " is not legal for this board.");
+                    return;
+                }
             }
 
-            nextMove[0]++;
+            nextStep[0]++;
             scoreLabel.setText("Score: " + gameState.getScore());
             renderBoard();
 
-            if (nextMove[0] == moves.size()) {
-                replayTimeline.stop();
-                gameState.finish();
-                boardContainer.setDisable(false);
+            if (nextStep[0] == steps.size()) {
+                finishReplay();
             }
         }));
 
         replayTimeline.setCycleCount(Timeline.INDEFINITE);
         replayTimeline.playFromStart();
+    }
+
+    private void setReplayControlsDisabled(boolean disabled) {
+        boardContainer.setDisable(disabled);
+        boardSelector.setDisable(disabled);
+        gameModeSelector.setDisable(disabled);
+        startButton.setDisable(disabled);
+        randomizeButton.setDisable(disabled);
+        restartButton.setDisable(disabled);
+        recordGameCheckBox.setDisable(disabled);
+        saveRecordingButton.setDisable(disabled);
+        openRecordingButton.setDisable(disabled);
+    }
+
+    private void finishReplay() {
+        if (replayTimeline != null) {
+            replayTimeline.stop();
+        }
+        gameState.finish();
+        setReplayControlsDisabled(false);
+        startButton.setDisable(true);
+        updateRandomizeButtonState();
     }
 
     private void showRecordingError(String message) {

@@ -1,5 +1,6 @@
 com\example\PegSolitaireGame$GameOverResult.class
 com\example\App.class
+com\example\PegSolitaireGame$RecordingStep.class
 com\example\PegSolitaireGame$GameMode.class
 com\example\PegSolitaireGame$Move.class
 com\example\PegSolitaireGame$GameState.class
